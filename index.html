@@ -57,6 +57,11 @@
   .stakes .bar { fill: var(--accent); }
   .stakes .grad { stroke: var(--panel); stroke-width: 1.5; }
   .stakes .grad.major { stroke-width: 2.5; }
+  .stakes .lbl.none, .stakes .val.none { fill: var(--muted); font-weight: 400; }
+  .stakes .nil { stroke: var(--line); stroke-width: 2; }
+  .sources { font-size: 12.5px; color: var(--muted); line-height: 1.5; border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+  .sources p { margin: 0; max-width: 80ch; }
+  .sources a { color: var(--fg); }
   .stakes .empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
   .tip { position: absolute; pointer-events: none; background: var(--popover); border: 1px solid var(--line); box-shadow: var(--shadow);
     border-radius: 8px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; min-width: 160px; z-index: 5; }
@@ -115,7 +120,7 @@
       </div>
     </div>
     <div class="stakes" id="stakes"></div>
-    <p class="note">Each bar is drawn like a snow stake, with a mark every inch. "Next 72 h" is forecast snowfall, not observed.</p>
+    <p class="note">Each bar is drawn like a snow stake, with a mark every inch. Mountains with no snow stay at the bottom, greyed out. "Next 72 h" is forecast snowfall, not observed.</p>
   </section>
 
   <section class="card" id="all">
@@ -143,13 +148,14 @@
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="note">Shaded cells show where snow fell; darker means more. Click a column to sort by it; click Mountain to return to your order, and click it again to group by region. "Stake cam" opens the latest image from the resort's own snow stake. "Resort cams" opens the resort's official webcam page.</p>
+    <p class="note">The elevation under each name is the point the numbers are modeled for, and whether that sits on the lower, middle or upper third of the mountain (between its base and lift-served summit). Shaded cells show where snow fell; darker means more. Click a column to sort by it; click Mountain to return to your order, and click it again to group by region. "Stake cam" opens the latest image from the resort's own snow stake. "Resort cams" opens the resort's official webcam page.</p>
   </section>
 
-  <details>
-    <summary>About these numbers</summary>
-    <p>The page asks Open-Meteo for fresh numbers every time you open it or press Refresh. Snowfall is modeled, not resort-reported: it comes from Open-Meteo's weather models, downscaled to each mountain's forecast elevation and summed hour by hour, so it can differ from what a resort measures on its stake. "Since Oct 1" adds Open-Meteo's daily archive through yesterday to today's hourly snowfall. Depth is the model's snow depth at that point. Stake cam images are served by OpenSnow.</p>
-  </details>
+  <footer class="sources">
+    <p><strong>Where the numbers come from.</strong> Snowfall totals are <em>modeled, not measured</em>. They are not the resort's own snow report. Every time you open the page, it asks the free <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> weather API for hourly snowfall and snow depth at one point per mountain. Open-Meteo blends national weather models such as NOAA GFS/HRRR (US), ECMWF and DWD ICON (Europe), Environment Canada GEM and Météo-France, and adjusts them to the elevation shown under each name. "Since Oct 1" adds Open-Meteo's <a href="https://open-meteo.com/en/docs/historical-forecast-api" target="_blank" rel="noopener">historical forecast archive</a> through yesterday to today's hourly snowfall. Depth is the model's snow depth at that point.</p>
+    <p>Each mountain's forecast point (location and elevation) comes from <a href="https://opensnow.com/" target="_blank" rel="noopener">OpenSnow</a>. Most points sit mid-mountain, a few higher or lower, as labeled under each name. A modeled point can differ from what the resort measures on its own snow stake, which may sit at a different elevation. Base and summit elevations come from the resorts' published figures. Stake cam images are served by OpenSnow. Resort cam links go to each resort's official webcam page.</p>
+    <p><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Stake cam images © their owners, via OpenSnow.</p>
+  </footer>
 </main>
 
 <script>
@@ -179,6 +185,22 @@ const MOUNTAINS = [
   {"id":"kitzbuhel","name":"Kitzbühel","place":"Austria","region":"Europe","lat":47.4623,"lon":12.4074,"elevFt":4078,"stakes":[],"cams":"https://www.kitzski.at/en/current-info/webcams.html"},
   {"id":"megeve","name":"Megève","place":"France","region":"Europe","lat":45.8504,"lon":6.6696,"elevFt":5663,"stakes":[],"cams":"https://opensnow.com/location/frmegeve/cams"}
 ];
+// Lift-served base and summit, in feet, from each resort's published figures (Europe converted from metres).
+// Used to say where on the mountain the modeled point sits.
+const RANGE = {
+  steamboat: [6900, 10568], alta: [8530, 11068], snowbird: [7760, 11000], snowbasin: [6400, 9350],
+  solitude: [7994, 10488], brighton: [8755, 10500], deervalley: [6570, 9570], arapahoebasin: [10520, 13050],
+  winterpark: [9000, 12060], eldora: [9200, 10600], copper: [9712, 12313], revelstoke: [1680, 7300],
+  snowmass: [8104, 12510], kitzbuhel: [2625, 6562], megeve: [3652, 7710],
+};
+const ft = (v) => v.toLocaleString('en-US') + ' ft';
+function spot(m) {
+  const r = RANGE[m.id];
+  if (!r) return { short: ft(m.elevFt), long: 'Modeled at ' + ft(m.elevFt) };
+  const f = (m.elevFt - r[0]) / (r[1] - r[0]);
+  const where = f < 0.33 ? 'lower mountain' : f > 0.67 ? 'upper mountain' : 'mid-mountain';
+  return { short: ft(m.elevFt) + ', ' + where, long: 'Modeled at ' + ft(m.elevFt) + ' (' + where + '; base ' + ft(r[0]) + ', summit ' + ft(r[1]) + ')' };
+}
 const ORDER = MOUNTAINS.map(function (m) { return m.id; });
 const REGIONS = ['Rockies', 'Canada', 'Europe'];
 const state = { rows: null, win: 'new_7d', region: '', stakeOnly: false, sort: 'mine', dir: 'asc', grouped: false, loading: false, seasonMissing: false };
@@ -273,33 +295,37 @@ function drawStakes() {
   const box = clear($('stakes'));
   if (!state.rows) { box.append(el('div', { className: 'empty', textContent: state.loading ? 'Loading…' : '—' })); return; }
   const key = state.win;
-  const rows = visible().filter((r) => r[key] > 0.04).sort((a, b) => b[key] - a[key]);
+  // Every mountain stays in the chart: snowiest first, mountains with no snow at the bottom in your order.
+  const amt = (r) => (r[key] > 0.04 ? r[key] : 0);
+  const rows = visible().slice().sort((a, b) => amt(b) - amt(a) || ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
   const winLabel = { new_24h: 'the last 24 hours', new_72h: 'the last 72 hours', new_7d: 'the last 7 days', next_72h: 'the next 72 hours' }[key];
-  if (!rows.length) { box.append(el('div', { className: 'empty', textContent: 'No snow in ' + winLabel + ' for this selection.' })); return; }
+  if (!rows.length) { box.append(el('div', { className: 'empty', textContent: 'No mountains match this selection.' })); return; }
   const W = box.clientWidth || 600, rowH = 34, H = rows.length * rowH;
   const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, height: H, role: 'img', 'aria-label': 'Snowfall in ' + winLabel + ', in inches, by mountain' });
   box.append(svg);
   const probe = svgEl('text', { class: 'lbl' }); svg.append(probe);
   let lw = 0; rows.forEach((r) => { probe.textContent = r.name; lw = Math.max(lw, probe.getComputedTextLength()); }); svg.removeChild(probe);
   const labelW = Math.min(W < 460 ? 130 : 210, Math.ceil(lw) + 14), valW = 58;
-  const max = Math.max.apply(null, rows.map((r) => r[key]));
+  const max = Math.max(1, Math.max.apply(null, rows.map(amt)));
   const span = Math.max(40, W - labelW - valW), x = (v) => (v / max) * span;
   const step = max > 60 ? 6 : max > 30 ? 3 : 1;
   const tip = el('div', { className: 'tip', hidden: true }); box.append(tip);
   rows.forEach((r, i) => {
     const g = svgEl('g', { transform: 'translate(0,' + i * rowH + ')' }); svg.append(g);
-    const name = svgEl('text', { class: 'lbl', x: 0, y: rowH / 2, 'dominant-baseline': 'middle' }); name.textContent = r.name; g.append(name);
+    const none = amt(r) === 0;
+    const name = svgEl('text', { class: 'lbl' + (none ? ' none' : ''), x: 0, y: rowH / 2, 'dominant-baseline': 'middle' }); name.textContent = r.name; g.append(name);
     let t = r.name; while (name.getComputedTextLength() > labelW - 10 && t.length > 4) { t = t.slice(0, -1); name.textContent = t + '…'; }
-    const w = Math.max(2, x(r[key]));
-    g.append(svgEl('rect', { class: 'bar', x: labelW, y: 7, height: rowH - 14, width: w, rx: 2 }));
-    for (let v = step; v < r[key]; v += step) {
+    const w = none ? 0 : Math.max(2, x(r[key]));
+    if (!none) g.append(svgEl('rect', { class: 'bar', x: labelW, y: 7, height: rowH - 14, width: w, rx: 2 }));
+    else g.append(svgEl('line', { class: 'nil', x1: labelW, x2: labelW, y1: 9, y2: rowH - 9 }));
+    for (let v = step; !none && v < r[key]; v += step) {
       const major = v % 12 === 0;
       g.append(svgEl('line', { class: 'grad' + (major ? ' major' : ''), x1: labelW + x(v), x2: labelW + x(v), y1: major ? 7 : rowH / 2, y2: rowH - 7 }));
     }
-    const val = svgEl('text', { class: 'val', x: labelW + w + 6, y: rowH / 2, 'dominant-baseline': 'middle' }); val.textContent = fmt(r[key]) + '"'; g.append(val);
+    const val = svgEl('text', { class: 'val' + (none ? ' none' : ''), x: labelW + w + 6, y: rowH / 2, 'dominant-baseline': 'middle' }); val.textContent = (none ? '0' : fmt(r[key])) + '"'; g.append(val);
     const hit = svgEl('rect', { x: 0, y: 0, width: W, height: rowH, fill: 'transparent' }); g.append(hit);
     const show = (ev) => {
-      put(tip, [el('strong', { textContent: r.name }), el('span', { textContent: r.place + ' · ' + r.elevFt.toLocaleString() + ' ft' })]
+      put(tip, [el('strong', { textContent: r.name }), el('span', { textContent: r.place + ' · ' + spot(r).short })]
         .concat([['24 hours', 'new_24h'], ['72 hours', 'new_72h'], ['7 days', 'new_7d'], ['Next 72 h', 'next_72h']].map((p) => el('div', { textContent: p[0] + ': ' + fmt(r[p[1]]) + '"' }))));
       tip.hidden = false;
       const rect = box.getBoundingClientRect();
@@ -328,7 +354,7 @@ function drawRows() {
   rows.forEach((r) => {
     if (state.grouped && r.region !== last) { last = r.region; tb.append(el('tr', { className: 'grp' }, el('td', { colSpan: 8, textContent: r.region }))); }
     const tr = el('tr');
-    tr.append(el('td', {}, el('div', { className: 'name' }, el('span', { textContent: r.name }), el('small', { textContent: r.place }))));
+    tr.append(el('td', {}, el('div', { className: 'name', title: spot(r).long }, el('span', { textContent: r.name }), el('small', { textContent: r.place }), el('small', { textContent: spot(r).short }))));
     ['new_24h', 'new_72h', 'new_7d', 'season', 'next_72h', 'depth'].forEach((f) => {
       const v = r[f] == null ? null : Math.round(r[f] * 10) / 10;
       const td = el('td', { textContent: fmt(v), className: (f === 'next_72h' ? 'fc ' : '') + (!v ? 'zero' : '') });
