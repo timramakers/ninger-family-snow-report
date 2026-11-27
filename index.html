@@ -159,7 +159,7 @@
   </section>
 
   <footer class="sources">
-    <p><strong>Where the numbers come from.</strong> Snowfall totals are <em>modeled, not measured</em>. They are not the resort's own snow report. Every time you open the page, it asks the free <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> weather API for hourly snowfall and snow depth at one point per mountain. Open-Meteo blends national weather models such as NOAA GFS/HRRR (US), ECMWF and DWD ICON (Europe), Environment Canada GEM and Météo-France, and adjusts them to the elevation shown under each name. "Since Oct 1" adds Open-Meteo's <a href="https://open-meteo.com/en/docs/historical-forecast-api" target="_blank" rel="noopener">historical forecast archive</a> through yesterday to today's hourly snowfall. Depth is the model's snow depth at that point.</p>
+    <p><strong>Where the numbers come from.</strong> Snowfall totals are <em>modeled, not measured</em>. They are not the resort's own snow report. Every time you open the page, it asks the free <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> weather API for hourly snowfall and snow depth at one point per mountain. Open-Meteo blends national weather models such as NOAA GFS/HRRR (US), ECMWF and DWD ICON (Europe), Environment Canada GEM and Météo-France, and adjusts them to the elevation shown under each name. Revelstoke is the exception: it uses Environment Canada's high-resolution GEM/HRDPS model. Open-Meteo's default blend falls back to the coarse US GFS model there, which missed most of its snow. Even so, models tend to come in below what Revelstoke itself reports. "Since Oct 1" adds Open-Meteo's <a href="https://open-meteo.com/en/docs/historical-forecast-api" target="_blank" rel="noopener">historical forecast archive</a> through yesterday to today's hourly snowfall. Depth is the model's snow depth at that point.</p>
     <p>Each mountain's forecast point (location and elevation) comes from <a href="https://opensnow.com/" target="_blank" rel="noopener">OpenSnow</a>. Most points sit mid-mountain, a few higher or lower, as labeled under each name. A modeled point can differ from what the resort measures on its own snow stake, which may sit at a different elevation. Base and summit elevations come from the resorts' published figures. Stake cam images are served by OpenSnow. Resort cam links go to each resort's official webcam page.</p>
     <p><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Stake cam images © their owners, via OpenSnow.</p>
   </footer>
@@ -187,7 +187,7 @@ const MOUNTAINS = [
   {"id":"winterpark","name":"Winter Park","place":"Colorado","region":"Rockies","lat":39.8631,"lon":-105.7736,"elevFt":11020,"stakes":[["Stake cam","https://cams.opensnow.com/latest/2506/720.webp"]],"cams":"https://www.winterparkresort.com/the-mountain/mountain-cams"},
   {"id":"eldora","name":"Eldora","place":"Colorado","region":"Rockies","lat":39.9369,"lon":-105.5899,"elevFt":9682,"stakes":[["Stake cam","https://cams.opensnow.com/latest/2391/720.webp"]],"cams":"https://www.eldora.com/the-mountain/current-conditions/webcams/"},
   {"id":"copper","name":"Copper Mountain","place":"Colorado","region":"Rockies","lat":39.4807,"lon":-106.1592,"elevFt":11257,"stakes":[["Stake cam","https://cams.opensnow.com/latest/1960/720.webp"]],"cams":"https://www.coppercolorado.com/the-mountain/webcams"},
-  {"id":"revelstoke","name":"Revelstoke","place":"British Columbia","region":"Canada","lat":50.9638,"lon":-118.1175,"elevFt":5945,"stakes":[],"cams":"https://www.revelstokemountainresort.com/mountain/conditions/webcams/"},
+  {"id":"revelstoke","name":"Revelstoke","place":"British Columbia","region":"Canada","lat":50.9638,"lon":-118.1175,"elevFt":5945,"model":"gem_seamless","stakes":[],"cams":"https://www.revelstokemountainresort.com/mountain/conditions/webcams/"},
   {"id":"snowmass","name":"Snowmass","place":"Colorado","region":"Rockies","lat":39.1806,"lon":-106.9517,"elevFt":10518,"stakes":[["Stake cam","https://cams.opensnow.com/latest/2697/720.webp"]],"cams":"https://www.aspensnowmass.com/four-mountains/snowmass/mountain-cams"},
   {"id":"kitzbuhel","name":"Kitzbühel","place":"Austria","region":"Europe","lat":47.4623,"lon":12.4074,"elevFt":4078,"stakes":[],"cams":"https://www.kitzski.at/en/current-info/webcams.html"},
   {"id":"megeve","name":"Megève","place":"France","region":"Europe","lat":45.8504,"lon":6.6696,"elevFt":5663,"stakes":[],"cams":"https://opensnow.com/location/frmegeve/cams"}
@@ -253,16 +253,28 @@ async function loadSnow() {
   const now = new Date();
   const nhStart = (now.getUTCMonth() >= 6 ? now.getUTCFullYear() : now.getUTCFullYear() - 1) + '-10-01';
   const yesterday = ymd(new Date(now.getTime() - 86400000));
-  const fcURL = 'https://api.open-meteo.com/v1/forecast?' + query(MOUNTAINS, { hourly: 'snowfall,snow_depth', past_days: '8', forecast_days: '4' });
-  const seURL = 'https://historical-forecast-api.open-meteo.com/v1/forecast?' + query(MOUNTAINS, { daily: 'snowfall_sum', start_date: nhStart, end_date: yesterday });
-  // The season archive is a bonus: if it fails, still show everything else.
-  const seasonP = nhStart <= yesterday ? getJSON(seURL, 25000).catch(() => 'failed') : Promise.resolve(null);
-  let fc;
-  try { fc = await getJSON(fcURL, 25000); }
-  catch (e) { fc = await getJSON(fcURL, 25000); } // one retry
-  let season = await seasonP;
-  state.seasonMissing = season === 'failed';
-  if (season === 'failed') season = null;
+  // Most mountains use Open-Meteo's default blend; a mountain can name a better model for its area
+  // (Revelstoke: Canada's GEM/HRDPS, since the default falls back to coarse GFS outside the US).
+  // One request per model group, then results go back to each mountain's slot.
+  const groups = {};
+  MOUNTAINS.forEach((m, k) => { const g = m.model || ''; (groups[g] = groups[g] || []).push(k); });
+  const fc = [], season = [];
+  let seasonFailed = false;
+  await Promise.all(Object.keys(groups).map(async (model) => {
+    const idx = groups[model], list = idx.map((k) => MOUNTAINS[k]);
+    const extra = (o) => (model ? Object.assign(o, { models: model }) : o);
+    const fcURL = 'https://api.open-meteo.com/v1/forecast?' + query(list, extra({ hourly: 'snowfall,snow_depth', past_days: '8', forecast_days: '4' }));
+    const seURL = 'https://historical-forecast-api.open-meteo.com/v1/forecast?' + query(list, extra({ daily: 'snowfall_sum', start_date: nhStart, end_date: yesterday }));
+    // The season archive is a bonus: if it fails, still show everything else.
+    const seasonP = nhStart <= yesterday ? getJSON(seURL, 25000).catch(() => 'failed') : Promise.resolve(null);
+    let f;
+    try { f = await getJSON(fcURL, 25000); }
+    catch (e) { f = await getJSON(fcURL, 25000); } // one retry
+    const s = await seasonP;
+    if (s === 'failed') seasonFailed = true;
+    idx.forEach((k, i) => { fc[k] = f[i]; season[k] = s && s !== 'failed' ? s[i] : null; });
+  }));
+  state.seasonMissing = seasonFailed;
   const todayStart = Date.parse(ymd(now) + 'T00:00:00Z');
   return MOUNTAINS.map((m, k) => {
     const d = fc[k];
@@ -270,7 +282,7 @@ async function loadSnow() {
     const sf = d.hourly.snowfall, depth = d.hourly.snow_depth;
     let cur = -1; for (let h = 0; h < t.length; h++) if (t[h] <= now.getTime()) cur = h;
     const sum = (a, b) => { let s = 0; for (let h = Math.max(0, a); h <= Math.min(b, t.length - 1); h++) s += num(sf[h]); return s; };
-    const archive = season ? season[k].daily.snowfall_sum.reduce((a, v) => a + num(v), 0) : null;
+    const archive = season[k] ? season[k].daily.snowfall_sum.reduce((a, v) => a + num(v), 0) : null;
     let todayFrom = t.length; for (let h = 0; h < t.length; h++) if (t[h] > todayStart) { todayFrom = h; break; }
     return Object.assign({}, m, {
       new_24h: toIn(sum(cur - 23, cur)),
